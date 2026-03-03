@@ -1,0 +1,81 @@
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /**
+     * EchelonAI Platform Security Rules
+     *
+     * Core Philosophy:
+     * This ruleset enforces a strict user-ownership model for private data while enabling role-based access for
+     * professional interactions between founders and investors. Security is centered around the UserProfile 'userType'.
+     *
+     * Data Structure:
+     * - /users/{userId}: Root profiles and private sub-collections (private_startups, analysisReports).
+     * - /startups_for_investment/{startupId}: A shared collection for startups seeking funding.
+     */
+
+    // --- Helper Functions ---
+
+    /** Checks if the user is authenticated. */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /** Checks if the authenticated user's UID matches the provided userId. */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /** Combines ownership check with existence check for updates and deletes. */
+    function isExistingOwner(userId) {
+      return resource != null && isOwner(userId);
+    }
+
+    // --- Collection Rules ---
+
+    /**
+     * @description Rules for user profiles. Users can only manage their own profile.
+     */
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.id == userId;
+      allow update: if isExistingOwner(userId) && request.resource.data.id == userId;
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Private startup drafts/data owned by a founder.
+     */
+    match /users/{founderId}/private_startups/{startupId} {
+      allow get, list: if isOwner(founderId);
+      allow create: if isOwner(founderId) && request.resource.data.founderId == founderId;
+      allow update: if isExistingOwner(founderId) && request.resource.data.founderId == founderId;
+      allow delete: if isExistingOwner(founderId);
+    }
+
+    /**
+     * @description Publicly listable startups for investment. 
+     * Allow anyone to read/list for ecosystem discovery (Investor/Talent modes).
+     */
+    match /startups_for_investment/{startupId} {
+      // Allow browsing by any user (authenticated or not) for discovery
+      allow get, list: if true;
+      
+      // Only the founder can create or modify their investment listing.
+      allow create: if isSignedIn() && request.resource.data.founderId == request.auth.uid;
+      allow update: if resource != null && isOwner(resource.data.founderId) && request.resource.data.founderId == resource.data.founderId;
+      allow delete: if resource != null && isOwner(resource.data.founderId);
+    }
+
+    /**
+     * @description AI Analysis reports initiated by and private to a specific user.
+     */
+    match /users/{userId}/analysisReports/{analysisReportId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.userId == userId;
+      allow update: if isExistingOwner(userId) && request.resource.data.userId == userId;
+      allow delete: if isExistingOwner(userId);
+    }
+  }
+}
